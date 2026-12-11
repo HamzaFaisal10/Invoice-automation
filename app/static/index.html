@@ -195,11 +195,12 @@ function renderDetail() {
     </table></div>
     ${locked ? "" : '<button class="btn" id="add" style="margin-top:8px">Add line</button>'}
     <div class="totals">${field("subtotal", "Subtotal", "number")}${field("tax", "Tax", "number")}${field("total", "Total", "number")}</div>
-    ${locked ? "" : `<div class="actions">
-      <button class="btn" id="save">Save &amp; re-check</button>
+    <div class="actions">
+      ${locked ? "" : `<button class="btn" id="save">Save &amp; re-check</button>
       <button class="btn primary" id="approve">Approve &amp; send to ${esc(connectorName)}</button>
-      <button class="btn danger" id="reject">Reject</button>
-    </div>`}`;
+      <button class="btn danger" id="reject">Reject</button>`}
+      <button class="btn" id="remove" style="margin-left:auto" title="Removes it from this list only">Remove from list</button>
+    </div>`;
 }
 
 function collect() {
@@ -241,6 +242,10 @@ $("detail-body").addEventListener("click", async (event) => {
       replace(r); toast(r.status === "posted" ? "Posted to " + connectorName : "Could not post — see the error");
     }
     else if (target.id === "reject") replace(await api(`/api/invoices/${selected}/reject`, { method: "POST" }));
+    else if (target.id === "remove") {
+      await api(`/api/invoices/${selected}`, { method: "DELETE" });
+      invoices = invoices.filter((i) => i.id !== selected); selected = null; renderList(); renderDetail();
+    }
   } catch (error) { toast(error.message); target.disabled = false; }
 });
 

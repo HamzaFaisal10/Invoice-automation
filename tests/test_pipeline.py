@@ -179,3 +179,10 @@ def test_overloaded_model_falls_back_to_the_next_gemini_model(monkeypatch):
     assert calls == [config.GEMINI_MODEL, config.GEMINI_MODEL, "gemini-3.1-flash-lite"]
     assert record["extraction"].endswith("gemini:gemini-3.1-flash-lite")
     assert record["issues"] == []
+
+
+def test_remove_from_list():
+    record = upload("01_clean_northwind_packaging.pdf")
+    assert client.delete(f"/api/invoices/{record['id']}").status_code == 200
+    assert store.list_invoices() == []
+    assert client.delete(f"/api/invoices/{record['id']}").status_code == 404

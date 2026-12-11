@@ -96,6 +96,14 @@ def reject(invoice_id: int):
     return store.update_invoice(invoice_id, status="rejected")
 
 
+@app.delete("/api/invoices/{invoice_id}")
+def remove(invoice_id: int):
+    """Remove a record from this app's list. A bill already posted to the destination is not touched."""
+    _get(invoice_id)
+    store.delete_invoice(invoice_id)
+    return {"ok": True}
+
+
 # --- QuickBooks OAuth --------------------------------------------------------
 
 

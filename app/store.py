@@ -80,6 +80,11 @@ def update_invoice(invoice_id: int, **fields) -> dict:
         return get_invoice(invoice_id, conn)
 
 
+def delete_invoice(invoice_id: int) -> None:
+    with _connect() as conn:
+        conn.execute("DELETE FROM invoices WHERE id = ?", (invoice_id,))
+
+
 def find_by_hash(file_hash: str) -> dict | None:
     with _connect() as conn:
         row = conn.execute(
