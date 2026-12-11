@@ -56,6 +56,10 @@ def _apply_memory(invoice: Invoice, categories: list[str]) -> None:
 def save_review(invoice_id: int, data: dict) -> dict:
     """Store a reviewer's corrections and re-run the checks on them."""
     invoice = Invoice.model_validate(data)
+    categories = get_connector().categories()
+    for item in invoice.line_items:  # e.g. chosen before QuickBooks was connected
+        if item.category not in categories:
+            item.category = None
     duplicate_of = store.find_duplicate(invoice.vendor_name, invoice.invoice_number, exclude_id=invoice_id)
     issues = [issue.model_dump() for issue in validate_invoice(invoice, duplicate_of)]
     return store.update_invoice(

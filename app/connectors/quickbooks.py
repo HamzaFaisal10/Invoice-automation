@@ -156,6 +156,25 @@ class QuickBooksConnector(Connector):
         except ConnectorError:
             return super().categories()
 
+    def _bill_currency(self, invoice_currency: str) -> str | None:
+        """Currency to set on the bill, or None for the company's home currency.
+
+        Amounts are never posted under the wrong currency: a foreign-currency invoice is
+        refused unless the company has multicurrency turned on.
+        """
+        prefs = (self._query("select * from Preferences").get("Preferences") or [{}])[0].get("CurrencyPrefs", {})
+        home = (prefs.get("HomeCurrency") or {}).get("value", "USD")
+        wanted = (invoice_currency or home).upper()
+        if wanted == home:
+            return None
+        if not prefs.get("MultiCurrencyEnabled"):
+            raise ConnectorError(
+                f"This invoice is in {wanted} but the QuickBooks company uses {home}. "
+                "Turn on Multicurrency in QuickBooks (Settings > Account and settings > Advanced), "
+                f"or change the currency to {home} and enter converted amounts."
+            )
+        return wanted
+
     def post(self, invoice: Invoice) -> PostResult:
         vendor_id = self._vendor_id(invoice.vendor_name)
         existing = self._query(
@@ -194,6 +213,9 @@ class QuickBooksConnector(Connector):
             )
 
         bill = {"VendorRef": {"value": vendor_id}, "DocNumber": invoice.invoice_number[:21], "Line": lines}
+        currency = self._bill_currency(invoice.currency)
+        if currency:
+            bill["CurrencyRef"] = {"value": currency}
         if invoice.invoice_date:
             bill["TxnDate"] = invoice.invoice_date
         if invoice.due_date:
