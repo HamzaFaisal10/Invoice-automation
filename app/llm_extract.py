@@ -7,6 +7,7 @@ and flagged, so it is held for a person instead of being lost.
 import json
 import logging
 import re
+import time
 from pathlib import Path
 
 import httpx
@@ -47,11 +48,13 @@ def extract_invoice(text: str, categories: list[str], file_path: Path | None = N
         if not (config.GEMINI_API_KEY and file_path):
             raise RuntimeError("This is a scanned document. Add a GEMINI_API_KEY or install Tesseract to read it.")
         prompt = PROMPT.format(text="(see the attached document)", categories=category_list)
-        providers.append((f"gemini-vision:{config.GEMINI_MODEL}", lambda p: _extract_with_gemini(p, file_path)))
+        for model in _gemini_models():
+            providers.append((f"gemini-vision:{model}", lambda p, m=model: _extract_with_gemini(p, file_path, m)))
     else:
         prompt = PROMPT.format(text=text[:30000], categories=category_list)
         if config.GEMINI_API_KEY:
-            providers.append((f"gemini:{config.GEMINI_MODEL}", _extract_with_gemini))
+            for model in _gemini_models():
+                providers.append((f"gemini:{model}", lambda p, m=model: _extract_with_gemini(p, None, m)))
         if config.GROQ_API_KEY:
             providers.append((f"groq:{config.GROQ_MODEL}", _extract_with_groq))
 
@@ -81,7 +84,22 @@ def _clean(invoice: Invoice, categories: list[str]) -> Invoice:
     return invoice
 
 
-def _extract_with_gemini(prompt: str, file_path: Path | None = None) -> Invoice:
+def _gemini_models() -> list[str]:
+    return list(dict.fromkeys([config.GEMINI_MODEL, *config.GEMINI_FALLBACK_MODELS]))
+
+
+def _extract_with_gemini(prompt: str, file_path: Path | None = None, model: str | None = None) -> Invoice:
+    """One Gemini call, retried once after a short wait if the model is temporarily overloaded (503)."""
+    try:
+        return _gemini_call(prompt, file_path, model)
+    except Exception as exc:
+        if getattr(exc, "code", None) != 503:
+            raise
+        time.sleep(3)
+        return _gemini_call(prompt, file_path, model)
+
+
+def _gemini_call(prompt: str, file_path: Path | None, model: str | None) -> Invoice:
     from google import genai
     from google.genai import types
 
@@ -92,7 +110,7 @@ def _extract_with_gemini(prompt: str, file_path: Path | None = None) -> Invoice:
 
     client = genai.Client(api_key=config.GEMINI_API_KEY)
     response = client.models.generate_content(
-        model=config.GEMINI_MODEL,
+        model=model or config.GEMINI_MODEL,
         contents=contents,
         config={"response_mime_type": "application/json", "response_schema": Invoice, "temperature": 0},
     )

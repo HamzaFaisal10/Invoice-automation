@@ -108,7 +108,7 @@ def test_rejects_unsupported_file_type():
 
 
 def test_ai_failure_falls_back_and_holds_for_review(monkeypatch):
-    def broken(prompt):
+    def broken(prompt, file_path=None, model=None):
         raise RuntimeError("quota exceeded")
 
     monkeypatch.setattr(config, "GEMINI_API_KEY", "test-key")
@@ -146,7 +146,7 @@ def test_corrected_category_is_remembered_for_the_vendor():
 def test_scan_without_ocr_is_sent_to_gemini_as_a_file(monkeypatch):
     seen = {}
 
-    def fake_gemini(prompt, file_path=None):
+    def fake_gemini(prompt, file_path=None, model=None):
         seen["file"] = file_path
         return make_invoice(vendor_name="Harbor Office Outfitters", invoice_number="HOO-3098")
 
@@ -158,3 +158,24 @@ def test_scan_without_ocr_is_sent_to_gemini_as_a_file(monkeypatch):
     assert seen["file"] is not None and seen["file"].suffix == ".pdf"
     assert record["extraction"].startswith("no-text / gemini-vision")
     assert record["data"]["invoice_number"] == "HOO-3098"
+
+
+def test_overloaded_model_falls_back_to_the_next_gemini_model(monkeypatch):
+    calls = []
+
+    def flaky(prompt, file_path, model):
+        calls.append(model)
+        if model == config.GEMINI_MODEL:
+            error = RuntimeError("503 UNAVAILABLE")
+            error.code = 503
+            raise error
+        return make_invoice(invoice_number="BF-88213")
+
+    monkeypatch.setattr(config, "GEMINI_API_KEY", "test-key")
+    monkeypatch.setattr("app.llm_extract._gemini_call", flaky)
+    monkeypatch.setattr("app.llm_extract.time.sleep", lambda seconds: None)
+
+    record = upload("02_clean_brightline_freight.pdf")
+    assert calls == [config.GEMINI_MODEL, config.GEMINI_MODEL, "gemini-3.1-flash-lite"]
+    assert record["extraction"].endswith("gemini:gemini-3.1-flash-lite")
+    assert record["issues"] == []
