@@ -18,7 +18,7 @@ def process_file(path: Path, filename: str) -> dict:
     connector = get_connector()
     categories = connector.categories()
     text, method = extract_text(path)
-    invoice, extractor, warning = extract_invoice(text, categories)
+    invoice, extractor, warning = extract_invoice(text, categories, path)
     _apply_memory(invoice, categories)
 
     duplicate_of = store.find_duplicate(invoice.vendor_name, invoice.invoice_number)

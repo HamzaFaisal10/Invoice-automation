@@ -141,3 +141,20 @@ def test_corrected_category_is_remembered_for_the_vendor():
     )
     _apply_memory(next_invoice, DEFAULT_CATEGORIES)
     assert [item.category for item in next_invoice.line_items] == ["Inventory / Cost of Goods"] * 2
+
+
+def test_scan_without_ocr_is_sent_to_gemini_as_a_file(monkeypatch):
+    seen = {}
+
+    def fake_gemini(prompt, file_path=None):
+        seen["file"] = file_path
+        return make_invoice(vendor_name="Harbor Office Outfitters", invoice_number="HOO-3098")
+
+    monkeypatch.setattr("app.text_extract._ocr", lambda image: None)
+    monkeypatch.setattr(config, "GEMINI_API_KEY", "test-key")
+    monkeypatch.setattr("app.llm_extract._extract_with_gemini", fake_gemini)
+
+    record = upload("05_scanned_harbor_office.pdf")
+    assert seen["file"] is not None and seen["file"].suffix == ".pdf"
+    assert record["extraction"].startswith("no-text / gemini-vision")
+    assert record["data"]["invoice_number"] == "HOO-3098"

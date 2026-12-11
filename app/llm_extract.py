@@ -7,6 +7,7 @@ and flagged, so it is held for a person instead of being lost.
 import json
 import logging
 import re
+from pathlib import Path
 
 import httpx
 
@@ -30,14 +31,29 @@ Document text:
 ---"""
 
 
-def extract_invoice(text: str, categories: list[str]) -> tuple[Invoice, str, str | None]:
-    """Return (invoice, extractor_name, warning). warning is set when AI extraction failed."""
-    prompt = PROMPT.format(text=text[:30000], categories="\n".join(f"- {name}" for name in categories))
+MIME_TYPES = {".pdf": "application/pdf", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+              ".tif": "image/tiff", ".tiff": "image/tiff", ".webp": "image/webp"}
+
+
+def extract_invoice(text: str, categories: list[str], file_path: Path | None = None) -> tuple[Invoice, str, str | None]:
+    """Return (invoice, extractor_name, warning). warning is set when AI extraction failed.
+
+    When there is no usable text (a scan, and no local OCR), the file itself is sent to
+    Gemini, which reads PDFs and images directly.
+    """
+    category_list = "\n".join(f"- {name}" for name in categories)
     providers = []
-    if config.GEMINI_API_KEY:
-        providers.append((f"gemini:{config.GEMINI_MODEL}", _extract_with_gemini))
-    if config.GROQ_API_KEY:
-        providers.append((f"groq:{config.GROQ_MODEL}", _extract_with_groq))
+    if not text.strip():
+        if not (config.GEMINI_API_KEY and file_path):
+            raise RuntimeError("This is a scanned document. Add a GEMINI_API_KEY or install Tesseract to read it.")
+        prompt = PROMPT.format(text="(see the attached document)", categories=category_list)
+        providers.append((f"gemini-vision:{config.GEMINI_MODEL}", lambda p: _extract_with_gemini(p, file_path)))
+    else:
+        prompt = PROMPT.format(text=text[:30000], categories=category_list)
+        if config.GEMINI_API_KEY:
+            providers.append((f"gemini:{config.GEMINI_MODEL}", _extract_with_gemini))
+        if config.GROQ_API_KEY:
+            providers.append((f"groq:{config.GROQ_MODEL}", _extract_with_groq))
 
     for name, provider in providers:
         try:
@@ -59,13 +75,19 @@ def _clean(invoice: Invoice, categories: list[str]) -> Invoice:
     return invoice
 
 
-def _extract_with_gemini(prompt: str) -> Invoice:
+def _extract_with_gemini(prompt: str, file_path: Path | None = None) -> Invoice:
     from google import genai
+    from google.genai import types
+
+    contents = [prompt]
+    if file_path:
+        mime_type = MIME_TYPES.get(file_path.suffix.lower(), "application/pdf")
+        contents.insert(0, types.Part.from_bytes(data=file_path.read_bytes(), mime_type=mime_type))
 
     client = genai.Client(api_key=config.GEMINI_API_KEY)
     response = client.models.generate_content(
         model=config.GEMINI_MODEL,
-        contents=prompt,
+        contents=contents,
         config={"response_mime_type": "application/json", "response_schema": Invoice, "temperature": 0},
     )
     return Invoice.model_validate_json(response.text)

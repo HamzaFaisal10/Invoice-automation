@@ -15,10 +15,19 @@ OCR_CONFIG = "--psm 6"
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp"}
 
 
+def _ocr(image) -> str | None:
+    """OCR one image; None when Tesseract is not installed on this machine."""
+    try:
+        return pytesseract.image_to_string(image, config=OCR_CONFIG)
+    except (pytesseract.TesseractNotFoundError, OSError):
+        return None
+
+
 def extract_text(path: Path) -> tuple[str, str]:
-    """Return (text, method) where method is 'pdf-text', 'ocr' or 'pdf-text+ocr'."""
+    """Return (text, method): 'pdf-text', 'ocr', 'pdf-text+ocr', or 'no-text' when a scan could not be read locally."""
     if path.suffix.lower() in IMAGE_SUFFIXES:
-        return pytesseract.image_to_string(Image.open(path), config=OCR_CONFIG), "ocr"
+        text = _ocr(Image.open(path))
+        return (text, "ocr") if text is not None else ("", "no-text")
 
     pages: list[str] = []
     used_text = used_ocr = False
@@ -28,8 +37,9 @@ def extract_text(path: Path) -> tuple[str, str]:
             if len(text.strip()) >= MIN_CHARS_PER_PAGE:
                 used_text = True
             else:
-                image = page.to_image(resolution=300).original
-                text = pytesseract.image_to_string(image, config=OCR_CONFIG)
+                text = _ocr(page.to_image(resolution=300).original)
+                if text is None:
+                    return "", "no-text"
                 used_ocr = True
             pages.append(text)
 

@@ -32,7 +32,7 @@ The destination is a small plug-in. QuickBooks Online is the default; Google She
 
 ## Run it
 
-Requirements: Python 3.11+, and [Tesseract](https://tesseract-ocr.github.io/tessdoc/Installation.html) for scanned invoices.
+Requirements: Python 3.11+. [Tesseract](https://tesseract-ocr.github.io/tessdoc/Installation.html) is optional: without it, scanned invoices are sent to Gemini as files and read there.
 
 ```bash
 git clone https://github.com/HamzaFaisal10/Invoice-automation.git
