@@ -55,15 +55,21 @@ def extract_invoice(text: str, categories: list[str], file_path: Path | None = N
         if config.GROQ_API_KEY:
             providers.append((f"groq:{config.GROQ_MODEL}", _extract_with_groq))
 
+    errors = []
     for name, provider in providers:
         try:
             return _clean(provider(prompt), categories), name, None
         except Exception as exc:  # quota, network, bad JSON: move on to the next provider
             log.warning("%s failed: %s", name, exc)
+            errors.append(f"{name}: {str(exc)[:300]}")
 
     invoice = _clean(_extract_with_rules(text, categories), categories)
     if providers:
-        return invoice, "rules (AI unavailable)", "AI extraction was unavailable, so a basic parser read this invoice. Check every field."
+        return (
+            invoice,
+            "rules (AI unavailable)",
+            "AI extraction failed, so a basic parser read this invoice. Check every field. Reason: " + " | ".join(errors),
+        )
     return invoice, "rules (no API key)", None
 
 
