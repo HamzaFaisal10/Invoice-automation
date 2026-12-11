@@ -1,0 +1,105 @@
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app import config, store
+from app.main import app
+from app.schemas import Invoice, LineItem
+from app.validate import validate_invoice
+
+SAMPLES = Path(__file__).resolve().parent.parent / "samples"
+client = TestClient(app)
+
+
+@pytest.fixture(autouse=True)
+def clean_data():
+    for path in (config.DB_PATH, config.DATA_DIR / "approved_invoices.csv"):
+        path.unlink(missing_ok=True)
+
+
+def upload(name: str) -> dict:
+    with (SAMPLES / name).open("rb") as handle:
+        response = client.post("/api/invoices", files={"file": (name, handle, "application/pdf")})
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def make_invoice(**overrides) -> Invoice:
+    base = dict(
+        vendor_name="Acme",
+        invoice_number="A-1",
+        invoice_date="2026-11-01",
+        due_date="2026-12-01",
+        line_items=[LineItem(description="Widget", quantity=2, unit_price=10, amount=20)],
+        subtotal=20,
+        tax=2,
+        total=22,
+    )
+    return Invoice(**{**base, **overrides})
+
+
+def codes(invoice: Invoice, duplicate_of=None) -> set[str]:
+    return {issue.code for issue in validate_invoice(invoice, duplicate_of)}
+
+
+def test_valid_invoice_has_no_issues():
+    assert codes(make_invoice()) == set()
+
+
+def test_validation_catches_problems():
+    assert "total_mismatch" in codes(make_invoice(total=30))
+    assert "subtotal_mismatch" in codes(make_invoice(subtotal=25))
+    assert "missing_invoice_number" in codes(make_invoice(invoice_number=""))
+    assert "due_before_invoice" in codes(make_invoice(due_date="2026-10-01"))
+    assert "line_math" in codes(make_invoice(line_items=[LineItem(description="W", quantity=2, unit_price=10, amount=25)], subtotal=25, total=27))
+    assert "duplicate" in codes(make_invoice(), duplicate_of=7)
+
+
+def test_clean_invoice_is_extracted_and_posted():
+    record = upload("01_clean_northwind_packaging.pdf")
+    data = record["data"]
+    assert record["status"] == "posted"
+    assert data["vendor_name"] == "Northwind Packaging Supplies"
+    assert data["invoice_number"] == "INV-20417"
+    assert data["invoice_date"] == "2026-11-18"
+    assert len(data["line_items"]) == 3
+    assert data["total"] == pytest.approx(716.00)
+    assert "INV-20417" in (config.DATA_DIR / "approved_invoices.csv").read_text()
+
+
+def test_total_mismatch_goes_to_review_and_can_be_fixed():
+    record = upload("03_total_mismatch_summit_labels.pdf")
+    assert record["status"] == "needs_review"
+    assert "total_mismatch" in {issue["code"] for issue in record["issues"]}
+
+    fixed = {**record["data"], "total": 702.00}
+    saved = client.put(f"/api/invoices/{record['id']}", json=fixed).json()
+    assert saved["status"] == "ready" and saved["issues"] == []
+
+    posted = client.post(f"/api/invoices/{record['id']}/approve").json()
+    assert posted["status"] == "posted"
+    assert client.post(f"/api/invoices/{record['id']}/approve").status_code == 409
+
+
+def test_duplicate_is_held_for_review():
+    first = upload("01_clean_northwind_packaging.pdf")
+    second = upload("04_duplicate_northwind_packaging.pdf")
+    assert second["status"] == "needs_review"
+    assert any(issue["code"] == "duplicate" and f"#{first['id']}" in issue["message"] for issue in second["issues"])
+
+    rejected = client.post(f"/api/invoices/{second['id']}/reject").json()
+    assert rejected["status"] == "rejected"
+
+
+def test_scanned_invoice_uses_ocr():
+    record = upload("05_scanned_harbor_office.pdf")
+    assert record["extraction"].startswith("ocr")
+    assert record["data"]["invoice_number"] == "HOO-3098"
+    assert record["data"]["total"] == pytest.approx(527.21)
+
+
+def test_rejects_unsupported_file_type():
+    response = client.post("/api/invoices", files={"file": ("notes.txt", b"hello", "text/plain")})
+    assert response.status_code == 400
+    assert store.list_invoices() == []

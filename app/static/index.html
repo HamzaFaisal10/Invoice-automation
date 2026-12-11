@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Invoice Automation</title>
+<style>
+  :root {
+    --bg: #f5f6f8; --panel: #fff; --ink: #16202e; --muted: #667085; --line: #e3e6eb;
+    --brand: #1d6f5c; --brand-ink: #fff; --ok: #1a7f4b; --ok-bg: #e4f4ea;
+    --warn: #a15c00; --warn-bg: #fdf0d8; --bad: #b3261e; --bad-bg: #fbe4e2; --info: #1f5fbf; --info-bg: #e3edfb;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--ink); }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 24px; background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  header h1 { font-size: 17px; margin: 0; }
+  header .sub { color: var(--muted); font-size: 12px; }
+  .chips { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; background: var(--bg); border: 1px solid var(--line); font-size: 12px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  .dot.on { background: var(--ok); } .dot.off { background: var(--bad); }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 20px; padding: 20px 24px; max-width: 1400px; margin: 0 auto; }
+  @media (max-width: 960px) { main { grid-template-columns: 1fr; } }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+  .panel h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 0; padding: 14px 16px; border-bottom: 1px solid var(--line); }
+  #drop { margin: 16px; padding: 26px 16px; border: 2px dashed #c3c9d3; border-radius: 10px; text-align: center; color: var(--muted); cursor: pointer; transition: .15s; }
+  #drop.over { border-color: var(--brand); background: #eef7f4; color: var(--ink); }
+  #drop strong { color: var(--ink); display: block; font-size: 15px; margin-bottom: 2px; }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; padding: 0 16px 16px; }
+  .stat { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+  .stat b { display: block; font-size: 20px; } .stat span { color: var(--muted); font-size: 12px; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 9px 16px; border-top: 1px solid var(--line); }
+  th { font-size: 12px; color: var(--muted); font-weight: 600; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  tbody tr { cursor: pointer; } tbody tr:hover { background: #f8f9fb; } tbody tr.sel { background: #eef7f4; }
+  .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+  .needs_review { background: var(--warn-bg); color: var(--warn); } .ready { background: var(--info-bg); color: var(--info); }
+  .posted { background: var(--ok-bg); color: var(--ok); } .failed, .rejected { background: var(--bad-bg); color: var(--bad); }
+  .empty { padding: 36px 16px; text-align: center; color: var(--muted); }
+  #detail .body { padding: 16px; }
+  .issues { margin: 0 0 14px; padding: 10px 12px 10px 30px; background: var(--warn-bg); color: var(--warn); border-radius: 8px; }
+  .note { margin: 0 0 14px; padding: 10px 12px; border-radius: 8px; }
+  .note.ok { background: var(--ok-bg); color: var(--ok); } .note.bad { background: var(--bad-bg); color: var(--bad); }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 14px; }
+  label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 3px; }
+  input { width: 100%; padding: 7px 9px; border: 1px solid #cfd4dc; border-radius: 6px; font: inherit; color: inherit; background: #fff; }
+  input:focus { outline: 2px solid #9fd0c3; border-color: var(--brand); }
+  input:disabled { background: var(--bg); }
+  .items { margin-top: 16px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .items th, .items td { padding: 6px 8px; } .items input { padding: 5px 7px; }
+  .items td.num input { text-align: right; }
+  .x { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 16px; }
+  .totals { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px 14px; margin-top: 14px; }
+  .actions { display: flex; gap: 8px; margin-top: 18px; flex-wrap: wrap; align-items: center; }
+  button.btn { padding: 8px 14px; border-radius: 7px; border: 1px solid #cfd4dc; background: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+  button.btn.primary { background: var(--brand); border-color: var(--brand); color: var(--brand-ink); }
+  button.btn.danger { color: var(--bad); } button.btn:disabled { opacity: .5; cursor: default; }
+  a { color: var(--brand); }
+  .meta { color: var(--muted); font-size: 12px; margin-bottom: 12px; }
+  #toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--ink); color: #fff; padding: 9px 16px; border-radius: 8px; display: none; max-width: 90vw; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Invoice Automation</h1>
+    <div class="sub">PDF in, checked bill out. Anything doubtful waits for a person.</div>
+  </div>
+  <div class="chips">
+    <span class="chip" id="chip-extractor"></span>
+    <span class="chip" id="chip-connector"><span class="dot"></span><span></span></span>
+    <a id="connect" class="chip" style="display:none;text-decoration:none;font-weight:600" href="#">Connect</a>
+  </div>
+</header>
+
+<main>
+  <section class="panel">
+    <h2>Inbox</h2>
+    <div id="drop">
+      <strong>Drop invoices here</strong>or click to choose PDF / image files
+      <input id="file" type="file" accept=".pdf,image/*" multiple hidden>
+    </div>
+    <div class="stats">
+      <div class="stat"><b id="s-total">0</b><span>Processed</span></div>
+      <div class="stat"><b id="s-posted">0</b><span>Posted</span></div>
+      <div class="stat"><b id="s-review">0</b><span>Needs review</span></div>
+      <div class="stat"><b id="s-failed">0</b><span>Failed / rejected</span></div>
+    </div>
+    <table>
+      <thead><tr><th>Vendor</th><th>Invoice #</th><th class="num">Total</th><th>Status</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <div class="empty" id="empty">No invoices yet. Upload one to start.</div>
+  </section>
+
+  <section class="panel" id="detail">
+    <h2>Review</h2>
+    <div class="body" id="detail-body"><div class="empty">Select an invoice to see what was extracted.</div></div>
+  </section>
+</main>
+<div id="toast"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const LABELS = { needs_review: "Needs review", ready: "Ready", posted: "Posted", failed: "Failed", rejected: "Rejected" };
+let invoices = [], selected = null, connectorName = "destination";
+
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const money = (n, cur) => new Intl.NumberFormat("en-US", { style: "currency", currency: cur || "USD" }).format(Number(n) || 0);
+
+function toast(message) {
+  const el = $("toast"); el.textContent = message; el.style.display = "block";
+  clearTimeout(toast.t); toast.t = setTimeout(() => (el.style.display = "none"), 4000);
+}
+
+async function api(path, options) {
+  const response = await fetch(path, options);
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(typeof body.detail === "string" ? body.detail : "Please check the fields and try again.");
+  return body;
+}
+
+async function loadStatus() {
+  const s = await api("/api/status");
+  connectorName = s.connector.name;
+  $("chip-extractor").textContent = "Extraction: " + s.extractor;
+  const chip = $("chip-connector");
+  chip.firstElementChild.className = "dot " + (s.connector.connected ? "on" : "off");
+  chip.lastElementChild.textContent = s.connector.name + (s.connector.connected ? " connected" : " — " + s.connector.detail);
+  const link = $("connect");
+  if (s.connector.connect_url) { link.href = s.connector.connect_url; link.textContent = "Connect QuickBooks"; link.style.display = ""; }
+  else link.style.display = "none";
+}
+
+async function loadInvoices() {
+  invoices = await api("/api/invoices");
+  renderList();
+}
+
+function renderList() {
+  const count = (...statuses) => invoices.filter((i) => statuses.includes(i.status)).length;
+  $("s-total").textContent = invoices.length;
+  $("s-posted").textContent = count("posted");
+  $("s-review").textContent = count("needs_review", "ready");
+  $("s-failed").textContent = count("failed", "rejected");
+  $("empty").style.display = invoices.length ? "none" : "";
+  $("rows").innerHTML = invoices.map((i) => `
+    <tr data-id="${i.id}" class="${i.id === selected ? "sel" : ""}">
+      <td>${esc(i.data.vendor_name) || "<em>Unknown</em>"}</td>
+      <td>${esc(i.data.invoice_number) || "—"}</td>
+      <td class="num">${money(i.data.total, i.data.currency)}</td>
+      <td><span class="badge ${i.status}">${LABELS[i.status]}</span></td>
+    </tr>`).join("");
+}
+
+function itemRow(item, locked) {
+  const d = locked ? "disabled" : "";
+  return `<tr>
+    <td><input data-k="description" value="${esc(item.description)}" ${d}></td>
+    <td class="num"><input data-k="quantity" type="number" step="any" value="${item.quantity}" ${d}></td>
+    <td class="num"><input data-k="unit_price" type="number" step="any" value="${item.unit_price}" ${d}></td>
+    <td class="num"><input data-k="amount" type="number" step="any" value="${item.amount}" ${d}></td>
+    <td>${locked ? "" : '<button class="x" title="Remove line" data-remove>&times;</button>'}</td>
+  </tr>`;
+}
+
+function renderDetail() {
+  const inv = invoices.find((i) => i.id === selected);
+  if (!inv) { $("detail-body").innerHTML = '<div class="empty">Select an invoice to see what was extracted.</div>'; return; }
+  const d = inv.data, locked = inv.status === "posted" || inv.status === "rejected", dis = locked ? "disabled" : "";
+  const field = (key, label, type = "text") =>
+    `<div><label for="f-${key}">${label}</label><input id="f-${key}" data-f="${key}" type="${type}" ${type === "number" ? 'step="any"' : ""} value="${esc(d[key])}" ${dis}></div>`;
+
+  let notes = "";
+  if (inv.issues.length) notes += `<ul class="issues">${inv.issues.map((x) => `<li>${esc(x.message)}</li>`).join("")}</ul>`;
+  if (inv.status === "posted") notes += `<p class="note ok">Posted to ${esc(connectorName)}${inv.external_url ? ` — <a href="${esc(inv.external_url)}" target="_blank" rel="noopener">open bill</a>` : ""}.</p>`;
+  if (inv.status === "failed") notes += `<p class="note bad">${esc(inv.error)}</p>`;
+  if (inv.status === "ready" && !inv.issues.length) notes += `<p class="note ok">All checks passed. Approve to send it.</p>`;
+
+  $("detail-body").innerHTML = `
+    <div class="meta"><span class="badge ${inv.status}">${LABELS[inv.status]}</span> &nbsp;${esc(inv.filename)} · read via ${esc(inv.extraction)}</div>
+    ${notes}
+    <div class="grid">
+      ${field("vendor_name", "Vendor")}${field("invoice_number", "Invoice number")}
+      ${field("invoice_date", "Invoice date", "date")}${field("due_date", "Due date", "date")}
+      ${field("po_number", "PO number")}${field("currency", "Currency")}
+    </div>
+    <div class="items"><table>
+      <thead><tr><th>Description</th><th class="num" style="width:96px">Qty</th><th class="num" style="width:110px">Unit price</th><th class="num" style="width:110px">Amount</th><th style="width:30px"></th></tr></thead>
+      <tbody id="items">${d.line_items.map((item) => itemRow(item, locked)).join("")}</tbody>
+    </table></div>
+    ${locked ? "" : '<button class="btn" id="add" style="margin-top:8px">Add line</button>'}
+    <div class="totals">${field("subtotal", "Subtotal", "number")}${field("tax", "Tax", "number")}${field("total", "Total", "number")}</div>
+    ${locked ? "" : `<div class="actions">
+      <button class="btn" id="save">Save &amp; re-check</button>
+      <button class="btn primary" id="approve">Approve &amp; send to ${esc(connectorName)}</button>
+      <button class="btn danger" id="reject">Reject</button>
+    </div>`}`;
+}
+
+function collect() {
+  const data = {};
+  document.querySelectorAll("#detail-body [data-f]").forEach((el) => {
+    const key = el.dataset.f;
+    data[key] = el.type === "number" ? Number(el.value) || 0 : el.value.trim() || (["invoice_date", "due_date", "po_number"].includes(key) ? null : "");
+  });
+  data.line_items = [...document.querySelectorAll("#items tr")].map((row) => {
+    const item = {};
+    row.querySelectorAll("[data-k]").forEach((el) => (item[el.dataset.k] = el.type === "number" ? Number(el.value) || 0 : el.value.trim()));
+    return item;
+  });
+  return data;
+}
+
+function replace(record) {
+  invoices = invoices.map((i) => (i.id === record.id ? record : i));
+  renderList(); renderDetail();
+}
+
+async function saveCurrent() {
+  const record = await api(`/api/invoices/${selected}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(collect()) });
+  replace(record);
+  return record;
+}
+
+$("detail-body").addEventListener("click", async (event) => {
+  const target = event.target;
+  try {
+    if (target.dataset.remove !== undefined) target.closest("tr").remove();
+    else if (target.id === "add") $("items").insertAdjacentHTML("beforeend", itemRow({ description: "", quantity: 1, unit_price: 0, amount: 0 }, false));
+    else if (target.id === "save") { const r = await saveCurrent(); toast(r.issues.length ? `${r.issues.length} issue(s) still open` : "All checks passed"); }
+    else if (target.id === "approve") {
+      target.disabled = true;
+      await saveCurrent();
+      const r = await api(`/api/invoices/${selected}/approve`, { method: "POST" });
+      replace(r); toast(r.status === "posted" ? "Posted to " + connectorName : "Could not post — see the error");
+    }
+    else if (target.id === "reject") replace(await api(`/api/invoices/${selected}/reject`, { method: "POST" }));
+  } catch (error) { toast(error.message); target.disabled = false; }
+});
+
+$("rows").addEventListener("click", (event) => {
+  const row = event.target.closest("tr"); if (!row) return;
+  selected = Number(row.dataset.id); renderList(); renderDetail();
+});
+
+async function uploadFiles(files) {
+  for (const file of files) {
+    toast(`Reading ${file.name}…`);
+    const body = new FormData(); body.append("file", file);
+    try {
+      const record = await api("/api/invoices", { method: "POST", body });
+      invoices.unshift(record); selected = record.id; renderList(); renderDetail();
+      toast(`${file.name}: ${LABELS[record.status]}`);
+    } catch (error) { toast(`${file.name}: ${error.message}`); }
+  }
+}
+
+const drop = $("drop");
+drop.addEventListener("click", () => $("file").click());
+$("file").addEventListener("change", (event) => { uploadFiles([...event.target.files]); event.target.value = ""; });
+["dragenter", "dragover"].forEach((name) => drop.addEventListener(name, (event) => { event.preventDefault(); drop.classList.add("over"); }));
+["dragleave", "drop"].forEach((name) => drop.addEventListener(name, (event) => { event.preventDefault(); drop.classList.remove("over"); }));
+drop.addEventListener("drop", (event) => uploadFiles([...event.dataTransfer.files]));
+
+loadStatus().catch((error) => toast(error.message));
+loadInvoices().catch((error) => toast(error.message));
+</script>
+</body>
+</html>
