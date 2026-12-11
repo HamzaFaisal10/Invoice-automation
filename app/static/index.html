@@ -44,6 +44,8 @@
   .note.ok { background: var(--ok-bg); color: var(--ok); } .note.bad { background: var(--bad-bg); color: var(--bad); }
   .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 14px; }
   label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 3px; }
+  select { width: 100%; padding: 5px 6px; border: 1px solid #cfd4dc; border-radius: 6px; font: inherit; color: inherit; background: #fff; }
+  select:disabled { background: var(--bg); }
   input { width: 100%; padding: 7px 9px; border: 1px solid #cfd4dc; border-radius: 6px; font: inherit; color: inherit; background: #fff; }
   input:focus { outline: 2px solid #9fd0c3; border-color: var(--brand); }
   input:disabled { background: var(--bg); }
@@ -104,7 +106,7 @@
 <script>
 const $ = (id) => document.getElementById(id);
 const LABELS = { needs_review: "Needs review", ready: "Ready", posted: "Posted", failed: "Failed", rejected: "Rejected" };
-let invoices = [], selected = null, connectorName = "destination";
+let invoices = [], selected = null, connectorName = "destination", categories = [];
 
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const money = (n, cur) => new Intl.NumberFormat("en-US", { style: "currency", currency: cur || "USD" }).format(Number(n) || 0);
@@ -158,6 +160,7 @@ function itemRow(item, locked) {
   const d = locked ? "disabled" : "";
   return `<tr>
     <td><input data-k="description" value="${esc(item.description)}" ${d}></td>
+    <td><select data-k="category" ${d}><option value="">Choose…</option>${[...new Set([...categories, item.category].filter(Boolean))].map((c) => `<option ${c === item.category ? "selected" : ""}>${esc(c)}</option>`).join("")}</select></td>
     <td class="num"><input data-k="quantity" type="number" step="any" value="${item.quantity}" ${d}></td>
     <td class="num"><input data-k="unit_price" type="number" step="any" value="${item.unit_price}" ${d}></td>
     <td class="num"><input data-k="amount" type="number" step="any" value="${item.amount}" ${d}></td>
@@ -187,7 +190,7 @@ function renderDetail() {
       ${field("po_number", "PO number")}${field("currency", "Currency")}
     </div>
     <div class="items"><table>
-      <thead><tr><th>Description</th><th class="num" style="width:96px">Qty</th><th class="num" style="width:110px">Unit price</th><th class="num" style="width:110px">Amount</th><th style="width:30px"></th></tr></thead>
+      <thead><tr><th>Description</th><th style="width:160px">Category</th><th class="num" style="width:66px">Qty</th><th class="num" style="width:88px">Unit price</th><th class="num" style="width:88px">Amount</th><th style="width:30px"></th></tr></thead>
       <tbody id="items">${d.line_items.map((item) => itemRow(item, locked)).join("")}</tbody>
     </table></div>
     ${locked ? "" : '<button class="btn" id="add" style="margin-top:8px">Add line</button>'}
@@ -208,6 +211,7 @@ function collect() {
   data.line_items = [...document.querySelectorAll("#items tr")].map((row) => {
     const item = {};
     row.querySelectorAll("[data-k]").forEach((el) => (item[el.dataset.k] = el.type === "number" ? Number(el.value) || 0 : el.value.trim()));
+    item.category = item.category || null;
     return item;
   });
   return data;
@@ -228,7 +232,7 @@ $("detail-body").addEventListener("click", async (event) => {
   const target = event.target;
   try {
     if (target.dataset.remove !== undefined) target.closest("tr").remove();
-    else if (target.id === "add") $("items").insertAdjacentHTML("beforeend", itemRow({ description: "", quantity: 1, unit_price: 0, amount: 0 }, false));
+    else if (target.id === "add") $("items").insertAdjacentHTML("beforeend", itemRow({ description: "", quantity: 1, unit_price: 0, amount: 0, category: null }, false));
     else if (target.id === "save") { const r = await saveCurrent(); toast(r.issues.length ? `${r.issues.length} issue(s) still open` : "All checks passed"); }
     else if (target.id === "approve") {
       target.disabled = true;
@@ -264,6 +268,7 @@ $("file").addEventListener("change", (event) => { uploadFiles([...event.target.f
 ["dragleave", "drop"].forEach((name) => drop.addEventListener(name, (event) => { event.preventDefault(); drop.classList.remove("over"); }));
 drop.addEventListener("drop", (event) => uploadFiles([...event.dataTransfer.files]));
 
+api("/api/categories").then((list) => { categories = list; renderDetail(); }).catch(() => {});
 loadStatus().catch((error) => toast(error.message));
 loadInvoices().catch((error) => toast(error.message));
 </script>

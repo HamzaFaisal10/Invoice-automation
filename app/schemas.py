@@ -9,6 +9,7 @@ class LineItem(BaseModel):
     quantity: float = Field(default=1, description="Quantity; 1 if not stated")
     unit_price: float = Field(default=0, description="Price per unit, without tax")
     amount: float = Field(description="Line total, without tax")
+    category: Optional[str] = Field(default=None, description="Bookkeeping category chosen from the provided list")
 
 
 class Invoice(BaseModel):

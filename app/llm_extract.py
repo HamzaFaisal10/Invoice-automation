@@ -1,18 +1,28 @@
 """Stage 2: turn raw invoice text into a validated Invoice object.
 
-With GEMINI_API_KEY set, Gemini returns JSON constrained to the Pydantic
-schema. Without a key, a small rule-based parser is used so the project still
-runs end to end (it only understands simple, clearly labelled invoices).
+Providers are tried in order: Gemini, then Groq, then a small rule-based
+parser. If every AI provider fails, the invoice is still parsed by the rules
+and flagged, so it is held for a person instead of being lost.
 """
+import json
+import logging
 import re
+
+import httpx
 
 from . import config
 from .schemas import Invoice, LineItem
+
+log = logging.getLogger(__name__)
 
 PROMPT = """You extract data from supplier invoices and purchase orders.
 Return only what is printed in the document. Do not guess or calculate missing values:
 use null for a missing date or PO number and 0 for a missing amount.
 Dates must be YYYY-MM-DD. Amounts are plain numbers without currency symbols.
+
+For each line item, set "category" to the best matching bookkeeping category from this
+list, copied exactly. Use null if none of them fits.
+{categories}
 
 Document text:
 ---
@@ -20,27 +30,65 @@ Document text:
 ---"""
 
 
-def extract_invoice(text: str) -> tuple[Invoice, str]:
-    """Return (invoice, extractor_name)."""
+def extract_invoice(text: str, categories: list[str]) -> tuple[Invoice, str, str | None]:
+    """Return (invoice, extractor_name, warning). warning is set when AI extraction failed."""
+    prompt = PROMPT.format(text=text[:30000], categories="\n".join(f"- {name}" for name in categories))
+    providers = []
     if config.GEMINI_API_KEY:
-        return _extract_with_gemini(text), f"gemini:{config.GEMINI_MODEL}"
-    return _extract_with_rules(text), "rules (no API key)"
+        providers.append((f"gemini:{config.GEMINI_MODEL}", _extract_with_gemini))
+    if config.GROQ_API_KEY:
+        providers.append((f"groq:{config.GROQ_MODEL}", _extract_with_groq))
+
+    for name, provider in providers:
+        try:
+            return _clean(provider(prompt), categories), name, None
+        except Exception as exc:  # quota, network, bad JSON: move on to the next provider
+            log.warning("%s failed: %s", name, exc)
+
+    invoice = _clean(_extract_with_rules(text, categories), categories)
+    if providers:
+        return invoice, "rules (AI unavailable)", "AI extraction was unavailable, so a basic parser read this invoice. Check every field."
+    return invoice, "rules (no API key)", None
 
 
-def _extract_with_gemini(text: str) -> Invoice:
+def _clean(invoice: Invoice, categories: list[str]) -> Invoice:
+    """Drop any category the model invented."""
+    by_lower = {name.lower(): name for name in categories}
+    for item in invoice.line_items:
+        item.category = by_lower.get((item.category or "").strip().lower())
+    return invoice
+
+
+def _extract_with_gemini(prompt: str) -> Invoice:
     from google import genai
 
     client = genai.Client(api_key=config.GEMINI_API_KEY)
     response = client.models.generate_content(
         model=config.GEMINI_MODEL,
-        contents=PROMPT.format(text=text[:30000]),
-        config={
-            "response_mime_type": "application/json",
-            "response_schema": Invoice,
-            "temperature": 0,
-        },
+        contents=prompt,
+        config={"response_mime_type": "application/json", "response_schema": Invoice, "temperature": 0},
     )
     return Invoice.model_validate_json(response.text)
+
+
+def _extract_with_groq(prompt: str) -> Invoice:
+    schema = json.dumps(Invoice.model_json_schema())
+    response = httpx.post(
+        "https://api.groq.com/openai/v1/chat/completions",
+        headers={"Authorization": f"Bearer {config.GROQ_API_KEY}"},
+        json={
+            "model": config.GROQ_MODEL,
+            "temperature": 0,
+            "response_format": {"type": "json_object"},
+            "messages": [
+                {"role": "system", "content": f"Reply with one JSON object matching this JSON schema:\n{schema}"},
+                {"role": "user", "content": prompt},
+            ],
+        },
+        timeout=60,
+    )
+    response.raise_for_status()
+    return Invoice.model_validate_json(response.json()["choices"][0]["message"]["content"])
 
 
 # --- fallback parser -------------------------------------------------------
@@ -71,7 +119,25 @@ def _date(value: str | None) -> str | None:
     return None
 
 
-def _extract_with_rules(text: str) -> Invoice:
+# Keyword hints for the offline parser only; the AI providers choose categories themselves.
+_CATEGORY_HINTS = {
+    "suppl": ("box", "tape", "wrap", "label", "sticker", "ribbon", "packing", "knives", "mailer"),
+    "ship": ("freight", "shipping", "delivery", "surcharge", "postage", "courier"),
+    "office": ("shelf", "desk", "chair", "printer", "paper"),
+}
+
+
+def _guess_category(description: str, categories: list[str]) -> str | None:
+    text = description.lower()
+    for stem, keywords in _CATEGORY_HINTS.items():
+        if any(keyword in text for keyword in keywords):
+            match = next((name for name in categories if stem in name.lower()), None)
+            if match:
+                return match
+    return None
+
+
+def _extract_with_rules(text: str, categories: list[str]) -> Invoice:
     lines = [line.strip() for line in text.splitlines() if line.strip()]
     headings = {"invoice", "tax invoice", "bill", "purchase order"}
     vendor = _find(r"^(?:from|vendor|supplier)\s*[:\-]\s*(.+)$", text) or next(
@@ -90,6 +156,7 @@ def _extract_with_rules(text: str) -> Invoice:
                     quantity=float(match.group(2)),
                     unit_price=_money(match.group(3)),
                     amount=_money(match.group(4)),
+                    category=_guess_category(match.group(1), categories),
                 )
             )
 

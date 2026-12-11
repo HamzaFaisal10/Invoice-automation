@@ -36,7 +36,7 @@ class CsvConnector(Connector):
                     invoice.subtotal,
                     invoice.tax,
                     invoice.total,
-                    "; ".join(f"{i.description} x{i.quantity:g} = {i.amount:.2f}" for i in invoice.line_items),
+                    "; ".join(f"{i.description} x{i.quantity:g} = {i.amount:.2f} [{i.category}]" for i in invoice.line_items),
                 ]
             )
         return PostResult(external_id=f"csv:{invoice.invoice_number}")

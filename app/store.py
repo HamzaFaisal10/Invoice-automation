@@ -122,3 +122,21 @@ def kv_set(key: str, value: dict) -> None:
 def kv_delete(key: str) -> None:
     with _connect() as conn:
         conn.execute("DELETE FROM kv WHERE key = ?", (key,))
+
+
+MEMORY_KEY = "vendor_categories"
+
+
+def remember_categories(vendor: str, line_items: list[dict]) -> None:
+    """Record which category each of a vendor's items was approved under."""
+    memory = kv_get(MEMORY_KEY) or {}
+    known = memory.setdefault(vendor.strip().lower(), {})
+    for item in line_items:
+        if item.get("category"):
+            known[item["description"].strip().lower()] = item["category"]
+    kv_set(MEMORY_KEY, memory)
+
+
+def recall_categories(vendor: str) -> dict[str, str]:
+    """{item description (lowercase): category} approved earlier for this vendor."""
+    return (kv_get(MEMORY_KEY) or {}).get(vendor.strip().lower(), {})

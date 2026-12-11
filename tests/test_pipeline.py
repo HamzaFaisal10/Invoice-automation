@@ -31,7 +31,7 @@ def make_invoice(**overrides) -> Invoice:
         invoice_number="A-1",
         invoice_date="2026-11-01",
         due_date="2026-12-01",
-        line_items=[LineItem(description="Widget", quantity=2, unit_price=10, amount=20)],
+        line_items=[LineItem(description="Widget", quantity=2, unit_price=10, amount=20, category="Supplies")],
         subtotal=20,
         tax=2,
         total=22,
@@ -52,8 +52,9 @@ def test_validation_catches_problems():
     assert "subtotal_mismatch" in codes(make_invoice(subtotal=25))
     assert "missing_invoice_number" in codes(make_invoice(invoice_number=""))
     assert "due_before_invoice" in codes(make_invoice(due_date="2026-10-01"))
-    assert "line_math" in codes(make_invoice(line_items=[LineItem(description="W", quantity=2, unit_price=10, amount=25)], subtotal=25, total=27))
+    assert "line_math" in codes(make_invoice(line_items=[LineItem(description="W", quantity=2, unit_price=10, amount=25, category="Supplies")], subtotal=25, total=27))
     assert "duplicate" in codes(make_invoice(), duplicate_of=7)
+    assert "no_category" in codes(make_invoice(line_items=[LineItem(description="Widget", quantity=2, unit_price=10, amount=20)]))
 
 
 def test_clean_invoice_is_extracted_and_posted():
@@ -64,6 +65,7 @@ def test_clean_invoice_is_extracted_and_posted():
     assert data["invoice_number"] == "INV-20417"
     assert data["invoice_date"] == "2026-11-18"
     assert len(data["line_items"]) == 3
+    assert {item["category"] for item in data["line_items"]} == {"Supplies"}
     assert data["total"] == pytest.approx(716.00)
     assert "INV-20417" in (config.DATA_DIR / "approved_invoices.csv").read_text()
 
@@ -103,3 +105,39 @@ def test_rejects_unsupported_file_type():
     response = client.post("/api/invoices", files={"file": ("notes.txt", b"hello", "text/plain")})
     assert response.status_code == 400
     assert store.list_invoices() == []
+
+
+def test_ai_failure_falls_back_and_holds_for_review(monkeypatch):
+    def broken(prompt):
+        raise RuntimeError("quota exceeded")
+
+    monkeypatch.setattr(config, "GEMINI_API_KEY", "test-key")
+    monkeypatch.setattr("app.llm_extract._extract_with_gemini", broken)
+
+    record = upload("02_clean_brightline_freight.pdf")
+    assert record["status"] == "needs_review"
+    assert record["extraction"].endswith("rules (AI unavailable)")
+    assert [issue["code"] for issue in record["issues"]] == ["ai_unavailable"]
+    assert record["data"]["invoice_number"] == "BF-88213"
+
+
+def test_corrected_category_is_remembered_for_the_vendor():
+    from app.connectors.base import DEFAULT_CATEGORIES
+    from app.pipeline import _apply_memory
+
+    record = upload("03_total_mismatch_summit_labels.pdf")
+    corrected = {**record["data"], "total": 702.00}
+    for item in corrected["line_items"]:
+        item["category"] = "Inventory / Cost of Goods"
+    client.put(f"/api/invoices/{record['id']}", json=corrected)
+    assert client.post(f"/api/invoices/{record['id']}/approve").json()["status"] == "posted"
+
+    next_invoice = make_invoice(
+        vendor_name="Summit Label & Print Co.",
+        line_items=[
+            LineItem(description="Custom product stickers 2in round", amount=20, category="Supplies"),
+            LineItem(description="Something new", amount=5),
+        ],
+    )
+    _apply_memory(next_invoice, DEFAULT_CATEGORIES)
+    assert [item.category for item in next_invoice.line_items] == ["Inventory / Cost of Goods"] * 2

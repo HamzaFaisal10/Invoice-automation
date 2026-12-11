@@ -18,6 +18,8 @@ TOKEN_URL = "https://oauth.platform.intuit.com/oauth2/v1/tokens/bearer"
 SCOPE = "com.intuit.quickbooks.accounting"
 MINOR_VERSION = "75"
 TOKEN_KEY = "qbo_tokens"
+ACCOUNTS_KEY = "qbo_accounts"
+ACCOUNTS_TTL = 15 * 60
 STATE_KEY = "qbo_oauth_state"
 
 
@@ -67,6 +69,7 @@ class QuickBooksConnector(Connector):
 
     def disconnect(self) -> None:
         store.kv_delete(TOKEN_KEY)
+        store.kv_delete(ACCOUNTS_KEY)
 
     def _token_request(self, form: dict) -> dict:
         response = httpx.post(
@@ -127,13 +130,31 @@ class QuickBooksConnector(Connector):
             return found[0]["Id"]
         return self._request("POST", "vendor", json={"DisplayName": name})["Vendor"]["Id"]
 
-    def _expense_account_id(self) -> str:
-        found = self._query("select Id from Account where AccountType = 'Expense' and Active = true maxresults 1").get(
-            "Account"
+    def _accounts(self) -> dict[str, str]:
+        """Expense-type accounts in the company as {name: id}, cached for a few minutes."""
+        cached = store.kv_get(ACCOUNTS_KEY)
+        if cached and cached["realm_id"] == self._tokens()["realm_id"] and time.time() < cached["expires_at"]:
+            return cached["accounts"]
+        found = self._query(
+            "select Id, Name from Account where AccountType in ('Expense', 'Cost of Goods Sold', 'Other Expense') "
+            "and Active = true maxresults 200"
+        ).get("Account", [])
+        accounts = {account["Name"]: account["Id"] for account in found}
+        if not accounts:
+            raise ConnectorError("No expense accounts found in the QuickBooks company.")
+        store.kv_set(
+            ACCOUNTS_KEY,
+            {"realm_id": self._tokens()["realm_id"], "expires_at": time.time() + ACCOUNTS_TTL, "accounts": accounts},
         )
-        if not found:
-            raise ConnectorError("No expense account found in the QuickBooks company.")
-        return found[0]["Id"]
+        return accounts
+
+    def categories(self) -> list[str]:
+        if not self.status()["connected"]:
+            return super().categories()
+        try:
+            return sorted(self._accounts())
+        except ConnectorError:
+            return super().categories()
 
     def post(self, invoice: Invoice) -> PostResult:
         vendor_id = self._vendor_id(invoice.vendor_name)
@@ -145,23 +166,30 @@ class QuickBooksConnector(Connector):
                 f"QuickBooks already has bill {invoice.invoice_number} for this vendor (Bill ID {existing[0]['Id']})."
             )
 
-        account = {"AccountRef": {"value": self._expense_account_id()}}
+        accounts = self._accounts()
+        missing = sorted({item.category or "(none)" for item in invoice.line_items if item.category not in accounts})
+        if missing:
+            raise ConnectorError(
+                f"Category not found in QuickBooks: {', '.join(missing)}. Pick a category from the list and approve again."
+            )
         lines = [
             {
                 "DetailType": "AccountBasedExpenseLineDetail",
                 "Amount": round(item.amount, 2),
                 "Description": f"{item.description} ({item.quantity:g} x {item.unit_price:.2f})",
-                "AccountBasedExpenseLineDetail": account,
+                "AccountBasedExpenseLineDetail": {"AccountRef": {"value": accounts[item.category]}},
             }
             for item in invoice.line_items
         ]
+        # Tax is booked to the same account as the largest line.
+        tax_account = accounts[max(invoice.line_items, key=lambda item: item.amount).category] if invoice.line_items else next(iter(accounts.values()))
         if invoice.tax:
             lines.append(
                 {
                     "DetailType": "AccountBasedExpenseLineDetail",
                     "Amount": round(invoice.tax, 2),
                     "Description": "Tax",
-                    "AccountBasedExpenseLineDetail": account,
+                    "AccountBasedExpenseLineDetail": {"AccountRef": {"value": tax_account}},
                 }
             )
 

@@ -33,6 +33,10 @@ def validate_invoice(invoice: Invoice, duplicate_of: int | None = None) -> list[
                 )
             )
 
+    uncategorised = [str(n) for n, item in enumerate(invoice.line_items, start=1) if not item.category]
+    if uncategorised:
+        issues.append(Issue(code="no_category", message=f"No category chosen for line {', '.join(uncategorised)}."))
+
     if invoice.line_items and invoice.total > 0:
         items_sum = round(sum(item.amount for item in invoice.line_items), 2)
         if invoice.subtotal and not _close(items_sum, invoice.subtotal):

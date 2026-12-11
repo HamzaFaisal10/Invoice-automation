@@ -8,7 +8,7 @@ from ..schemas import Invoice
 from .base import Connector, ConnectorError, PostResult
 
 INVOICE_HEADER = ["Vendor", "Invoice #", "Invoice date", "Due date", "PO #", "Currency", "Subtotal", "Tax", "Total"]
-LINE_HEADER = ["Vendor", "Invoice #", "Description", "Qty", "Unit price", "Amount"]
+LINE_HEADER = ["Vendor", "Invoice #", "Description", "Qty", "Unit price", "Amount", "Category"]
 
 
 class SheetsConnector(Connector):
@@ -58,7 +58,7 @@ class SheetsConnector(Connector):
             )
             self._worksheet(book, "Line Items", LINE_HEADER).append_rows(
                 [
-                    [invoice.vendor_name, invoice.invoice_number, i.description, i.quantity, i.unit_price, i.amount]
+                    [invoice.vendor_name, invoice.invoice_number, i.description, i.quantity, i.unit_price, i.amount, i.category]
                     for i in invoice.line_items
                 ]
             )

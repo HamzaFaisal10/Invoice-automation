@@ -19,10 +19,14 @@ flowchart LR
 | Stage | What happens | Code |
 |---|---|---|
 | 1. Read | Digital PDFs are read directly. Pages without a text layer (scans, photos) go through Tesseract OCR. | `app/text_extract.py` |
-| 2. Extract | Gemini returns JSON constrained to a Pydantic schema: vendor, invoice number, dates, PO number, line items, subtotal, tax, total. | `app/llm_extract.py`, `app/schemas.py` |
+| 2. Extract | Gemini returns JSON constrained to a Pydantic schema: vendor, invoice number, dates, PO number, line items, subtotal, tax, total. It also assigns each line a bookkeeping category chosen from the expense accounts in the connected QuickBooks company. | `app/llm_extract.py`, `app/schemas.py` |
 | 3. Validate | Line maths (qty x unit price), line items vs subtotal, subtotal + tax vs total, required fields, date order, duplicates (same vendor + invoice number, or the same file). | `app/validate.py` |
 | 4. Review | An invoice with any issue is held. A reviewer corrects the fields in the browser; the checks re-run on every save. | `app/static/index.html` |
-| 5. Post | A vendor Bill is created in QuickBooks Online. The vendor is created if it does not exist, and a bill with the same number for that vendor is never posted twice. | `app/connectors/quickbooks.py` |
+| 5. Post | A vendor Bill is created in QuickBooks Online, each line booked to its category's account. The vendor is created if it does not exist, and a bill with the same number for that vendor is never posted twice. | `app/connectors/quickbooks.py` |
+
+**Categories learn from corrections.** When a reviewer changes a line's category and approves, the choice is remembered for that vendor and applied to its next invoices.
+
+**If the AI is down, nothing is lost.** Providers are tried in order: Gemini, then Groq (optional), then a basic rule-based parser. An invoice read by the basic parser because the AI failed is always held for review, never posted automatically.
 
 The destination is a small plug-in. QuickBooks Online is the default; Google Sheets and a plain CSV file are included, and adding another system means writing one class in `app/connectors/`.
 
@@ -46,7 +50,7 @@ With an empty `.env` the app still runs: set `CONNECTOR=csv` and it uses a rule-
 
 ### Gemini
 
-Create an API key in [Google AI Studio](https://aistudio.google.com/apikey) and set `GEMINI_API_KEY` in `.env`.
+Create an API key in [Google AI Studio](https://aistudio.google.com/apikey) and set `GEMINI_API_KEY` in `.env`. Optionally add a `GROQ_API_KEY` as a backup provider.
 
 ### QuickBooks Online
 
@@ -56,7 +60,7 @@ Create an API key in [Google AI Studio](https://aistudio.google.com/apikey) and 
 4. Copy the development Client ID and Client Secret into `.env` as `QBO_CLIENT_ID` and `QBO_CLIENT_SECRET`.
 5. Restart the app and click **Connect QuickBooks** in the top bar.
 
-Posted bills appear under Expenses > Bills in the sandbox company. Tax is added to the bill as its own line.
+Posted bills appear under Expenses > Bills in the sandbox company. Tax is added to the bill as its own line, booked to the same account as the largest line.
 
 ### Google Sheets (optional)
 
@@ -81,7 +85,7 @@ pip install -r requirements-dev.txt
 pytest
 ```
 
-The tests run offline (rule-based parser, CSV connector) and cover validation, the upload-review-approve flow, duplicate handling and OCR.
+The tests run offline (rule-based parser, CSV connector) and cover validation, the upload-review-approve flow, duplicate handling, OCR, the AI-failure fallback and category memory.
 
 ## Project layout
 

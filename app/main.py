@@ -28,9 +28,18 @@ def index():
 def status():
     return {
         "connector": get_connector().status(),
-        "extractor": f"Gemini ({config.GEMINI_MODEL})" if config.GEMINI_API_KEY else "Rule-based (no GEMINI_API_KEY)",
+        "extractor": (
+            f"Gemini ({config.GEMINI_MODEL})" + (" + Groq backup" if config.GROQ_API_KEY else "")
+            if config.GEMINI_API_KEY
+            else f"Groq ({config.GROQ_MODEL})" if config.GROQ_API_KEY else "Rule-based (no API key)"
+        ),
         "auto_post": config.AUTO_POST,
     }
+
+
+@app.get("/api/categories")
+def categories():
+    return get_connector().categories()
 
 
 @app.get("/api/invoices")

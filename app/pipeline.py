@@ -15,11 +15,16 @@ def process_file(path: Path, filename: str) -> dict:
     file_hash = hashlib.sha256(path.read_bytes()).hexdigest()
     same_file = store.find_by_hash(file_hash)
 
+    connector = get_connector()
+    categories = connector.categories()
     text, method = extract_text(path)
-    invoice, extractor = extract_invoice(text)
+    invoice, extractor, warning = extract_invoice(text, categories)
+    _apply_memory(invoice, categories)
 
     duplicate_of = store.find_duplicate(invoice.vendor_name, invoice.invoice_number)
     issues = [issue.model_dump() for issue in validate_invoice(invoice, duplicate_of)]
+    if warning:
+        issues.append({"code": "ai_unavailable", "message": warning})
     if same_file and duplicate_of is None:
         issues.append({"code": "duplicate", "message": f"This exact file was already uploaded as invoice #{same_file['id']}."})
 
@@ -31,9 +36,21 @@ def process_file(path: Path, filename: str) -> dict:
         issues=issues,
         extraction=f"{method} / {extractor}",
     )
-    if not issues and config.AUTO_POST and get_connector().status()["connected"]:
+    if not issues and config.AUTO_POST and connector.status()["connected"]:
         record = post_invoice(record["id"])
     return record
+
+
+def _apply_memory(invoice: Invoice, categories: list[str]) -> None:
+    """Categories a person approved before for this vendor win over the model's choice."""
+    known = store.recall_categories(invoice.vendor_name)
+    if not known:
+        return
+    usual = max(set(known.values()), key=list(known.values()).count)
+    for item in invoice.line_items:
+        remembered = known.get(item.description.strip().lower()) or (None if item.category else usual)
+        if remembered in categories:
+            item.category = remembered
 
 
 def save_review(invoice_id: int, data: dict) -> dict:
@@ -53,6 +70,7 @@ def post_invoice(invoice_id: int) -> dict:
         result = get_connector().post(Invoice.model_validate(record["data"]))
     except ConnectorError as exc:
         return store.update_invoice(invoice_id, status="failed", error=str(exc))
+    store.remember_categories(record["data"]["vendor_name"], record["data"]["line_items"])
     return store.update_invoice(
         invoice_id, status="posted", external_id=result.external_id, external_url=result.url, error=None
     )
